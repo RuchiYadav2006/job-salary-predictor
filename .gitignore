@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.Python
+*.egg-info/
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+*.swp
+
+# Project-specific: real scraped data is gitignored, only synthetic data ships
+
+data/naukri_jobs.csv
+
+# Streamlit secrets (none needed for this project, but good habit)
+.streamlit/secrets.toml
+
+# NOTE: model.pkl is intentionally NOT ignored — we want it tracked so the
+# app runs out-of-the-box on a fresh clone without retraining first.
+# Local reference material — not part of the codebase
+support-material/
