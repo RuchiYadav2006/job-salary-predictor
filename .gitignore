@@ -25,6 +25,7 @@ Thumbs.db
 # Project-specific: real scraped data is gitignored, only synthetic data ships
 
 data/naukri_jobs.csv
+data/naukri_jobs_clean.csv
 
 # Streamlit secrets (none needed for this project, but good habit)
 .streamlit/secrets.toml
