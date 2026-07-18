@@ -1,117 +1,153 @@
-"""
-src/cleaning.py
-
-Three public functions used by both train_model.py and (indirectly,
-via the trained pipeline) app.py:
-
-    parse_salary_to_lpa(value)      -> float | None
-    parse_experience_to_years(value) -> float | None
-    load_and_clean(path)            -> pd.DataFrame
-
-Handles BOTH:
-  - the synthetic dataset (already-clean salary_lpa / experience_years columns)
-  - real scraped data (messy salary_text / experience_text strings)
-
-Python 3.10+ required for the `float | None` union syntax below.
-If you're on 3.9, add `from __future__ import annotations` at the top,
-or replace `float | None` with `Optional[float]` from typing.
-"""
-
 import re
 import pandas as pd
 
-MIN_VALID_SALARY_LPA = 1.5
-MAX_VALID_SALARY_LPA = 100.0
-MIN_VALID_EXPERIENCE_YEARS = 0.0
-MAX_VALID_EXPERIENCE_YEARS = 30.0
+
+# ── salary parser ──────────────────────────────────────────────────────────────
+
+def parse_salary_to_lpa(value):
+    v = str(value).lower().strip().replace(',', '')
+
+    # can't use undisclosed rows — target can't be imputed
+    if 'not disclosed' in v or 'not disclose' in v:
+        return None
+
+    nums = re.findall(r'\d+\.?\d*', v)
+    if not nums:
+        return None
+
+    nums = [float(n) for n in nums]
+
+    # raw rupee values (e.g. 50000) → convert to lakhs
+    nums = [n / 100000 if n > 100 else n for n in nums]
+
+    # average the range (e.g. "3-6 Lacs" → 4.5)
+    return round(sum(nums) / len(nums), 2)
 
 
-def parse_salary_to_lpa(value: str | float) -> float | None:
-    """
-    Convert a messy salary string to a float LPA value.
+# ── experience parser ──────────────────────────────────────────────────────────
 
-    Examples to handle (write test cases for these on Day 2):
-        "5-8 Lacs PA"      -> 6.5   (average of range)
-        "12 LPA"           -> 12.0
-        "Not Disclosed"    -> None
-        "₹5,00,000 - ₹8,00,000 PA"  -> 6.5  (convert rupees to lakhs: /100000)
-        6.5 (already a float, from synthetic data) -> 6.5
+def parse_experience_to_years(value):
+    v = str(value).lower().strip()
 
-    TODO (Day 2):
-    1. If value is already numeric (int/float, or a string that's just a number),
-       return float(value) directly — this handles the synthetic dataset's
-       already-clean salary_lpa column.
-    2. If value is a string containing "not disclosed" (case-insensitive) or
-       similar placeholder text, return None.
-    3. Use a regex to extract numbers from strings like "5-8 Lacs PA".
-       Suggested pattern: r'(\\d+(?:\\.\\d+)?)' to find all numbers, then:
-       - if exactly one number found, e.g. "12 LPA" -> use it directly
-       - if two numbers found (a range), e.g. "5-8 Lacs" -> average them
-    4. Watch for unit differences: "Lacs"/"Lakhs"/"LPA" all mean the same
-       unit you want to return. If you ever see raw rupee amounts like
-       "₹5,00,000", strip commas/₹ and divide by 100,000 to convert to LPA.
-    5. Return None for anything you can't confidently parse — better to drop
-       a row in load_and_clean() than silently insert a wrong number.
-    """
-    raise NotImplementedError("Fill this in on Day 2")
+    if 'fresher' in v:
+        return 0.0
+
+    nums = re.findall(r'\d+\.?\d*', v)
+    if not nums:
+        return None
+
+    nums = [float(n) for n in nums]
+    return round(sum(nums) / len(nums), 1)
 
 
-def parse_experience_to_years(value: str | float) -> float | None:
-    """
-    Convert a messy experience string to a float years value.
+# ── title consolidation ────────────────────────────────────────────────────────
 
-    Examples to handle:
-        "3-5 yrs"      -> 4.0   (average of range)
-        "5+ years"     -> 5.0
-        "Fresher"      -> 0.0
-        2.5 (already numeric, from synthetic data) -> 2.5
+def map_job_title(title):
+    t = str(title).lower()
 
-    TODO (Day 2):
-    1. If value is already numeric, return float(value) directly.
-    2. If value is a string containing "fresher" (case-insensitive), return 0.0.
-    3. Regex out numbers similarly to parse_salary_to_lpa — handle ranges
-       ("3-5 yrs" -> average) and "X+" patterns ("5+ years" -> 5.0).
-    4. Return None if unparseable.
-    """
-    raise NotImplementedError("Fill this in on Day 2")
+    if any(k in t for k in ['machine learning', 'ml engineer', 'ai engineer', 'deep learning', 'nlp engineer', 'computer vision', 'artificial intelligence']):
+        return 'ML Engineer'
+    if any(k in t for k in ['data scientist', 'data science']):
+        return 'Data Scientist'
+    if any(k in t for k in ['data engineer', 'etl', 'data pipeline', 'spark engineer', 'hadoop', 'big data']):
+        return 'Data Engineer'
+    if any(k in t for k in ['data analyst', 'business analyst', 'bi analyst', 'analytics analyst', 'reporting analyst']):
+        return 'Data Analyst'
+    if any(k in t for k in ['full stack', 'fullstack', 'full-stack', 'mern', 'mean stack']):
+        return 'Full Stack Developer'
+    if any(k in t for k in ['frontend', 'front end', 'front-end', 'react', 'angular', 'vue', 'ui developer', 'ui engineer']):
+        return 'Frontend Developer'
+    if any(k in t for k in ['backend', 'back end', 'back-end', 'node.js', 'django', 'spring boot', 'java developer', 'dot net', '.net developer', 'python developer']):
+        return 'Backend Developer'
+    if any(k in t for k in ['software engineer', 'software developer', 'sde ', 'sde-', 'software development engineer']):
+        return 'Software Engineer'
+    if any(k in t for k in ['devops', 'dev ops', 'site reliability', 'sre ', 'cloud engineer', 'infrastructure engineer', 'platform engineer']):
+        return 'DevOps Engineer'
+    if any(k in t for k in ['qa ', 'quality assurance', 'test engineer', 'automation tester', 'manual tester', 'sdet', 'quality engineer', 'testing engineer']):
+        return 'QA Engineer'
+    if any(k in t for k in ['network engineer', 'network administrator', 'network technician', 'cisco', 'ccna', 'ccnp']):
+        return 'Network Engineer'
+    if any(k in t for k in ['security engineer', 'cybersecurity', 'information security', 'infosec', 'soc analyst', 'penetration']):
+        return 'Security Engineer'
+    if any(k in t for k in ['dba', 'database admin', 'database engineer', 'sql developer', 'oracle dba', 'mysql']):
+        return 'Database Administrator'
+    if any(k in t for k in ['product manager', 'product owner', 'program manager', 'project manager']):
+        return 'Product Manager'
+    if any(k in t for k in ['graphic design', 'ui/ux', 'ux designer', 'ui designer', 'visual design', 'product design']):
+        return 'Designer'
+    if any(k in t for k in ['sales', 'business development', 'account executive', 'account manager', 'bdm', 'bde']):
+        return 'Sales & BD'
+    if any(k in t for k in ['customer support', 'customer service', 'customer success', 'customer care', 'voice process', 'bpo', 'helpdesk']):
+        return 'Customer Support'
+    if any(k in t for k in ['human resource', 'hr ', ' hr', 'recruiter', 'talent acquisition']):
+        return 'HR'
+    if any(k in t for k in ['accountant', 'finance', 'accounting', 'chartered accountant', 'tax', 'audit']):
+        return 'Finance & Accounting'
+    if any(k in t for k in ['marketing', 'digital marketing', 'seo', 'social media', 'content writer', 'brand']):
+        return 'Marketing'
+
+    return 'Other'
 
 
-def load_and_clean(path: str) -> pd.DataFrame:
-    """
-    Load a CSV (synthetic or real-scraped format) and return a clean DataFrame
-    with columns: job_title, location, company_size, experience_years,
-    required_skills, salary_lpa
+# ── location consolidation ─────────────────────────────────────────────────────
 
-    TODO (Day 2):
-    1. df = pd.read_csv(path)
-    2. Detect format: if 'salary_text' column exists, it's real scraped data —
-       apply parse_salary_to_lpa to create salary_lpa, and similarly
-       parse_experience_to_years for experience_text -> experience_years.
-       If 'salary_lpa' and 'experience_years' already exist as columns,
-       it's the synthetic format — optionally still run them through the
-       parsers (they should pass through unchanged) for one code path.
-    3. Drop rows where salary_lpa or experience_years parsed to None
-       (e.g. df = df.dropna(subset=['salary_lpa', 'experience_years'])).
-    4. Remove outliers per the documented rules:
-       - salary_lpa < MIN_VALID_SALARY_LPA or > MAX_VALID_SALARY_LPA -> drop
-       - experience_years < MIN_VALID_EXPERIENCE_YEARS or > MAX_VALID_EXPERIENCE_YEARS -> drop
-    5. Return the cleaned DataFrame with a reset index
-       (df.reset_index(drop=True)).
+def map_location(loc):
+    l = str(loc).lower()
 
-    Print how many rows were dropped at each step — useful for sanity
-    checking when you later run this on real scraped data, where you'd
-    expect a higher drop rate than on the synthetic data.
-    """
-    raise NotImplementedError("Fill this in on Day 2")
+    if 'remote' in l:                            return 'Remote'
+    if 'bangalore' in l or 'bengaluru' in l:     return 'Bangalore'
+    if 'hyderabad' in l or 'secunderabad' in l:  return 'Hyderabad'
+    if 'pune' in l:                              return 'Pune'
+    if 'chennai' in l:                           return 'Chennai'
+    if 'mumbai' in l or 'navi mumbai' in l:      return 'Mumbai'
+    if 'gurgaon' in l or 'gurugram' in l:        return 'Gurgaon'
+    if 'noida' in l:                             return 'Noida'
+    if 'delhi' in l:                             return 'Delhi'
+    if 'kolkata' in l:                           return 'Kolkata'
+    if 'ahmedabad' in l:                         return 'Ahmedabad'
+    if 'jaipur' in l:                            return 'Jaipur'
+    if 'kochi' in l or 'cochin' in l:            return 'Kochi'
+    if 'coimbatore' in l:                        return 'Coimbatore'
+    if 'indore' in l:                            return 'Indore'
+
+    return 'Other'
 
 
-if __name__ == "__main__":
-    # TODO (Day 2): quick manual smoke test once functions are implemented:
-    # print(parse_salary_to_lpa("5-8 Lacs PA"))      # expect 6.5
-    # print(parse_salary_to_lpa("Not Disclosed"))     # expect None
-    # print(parse_experience_to_years("3-5 yrs"))     # expect 4.0
-    # print(parse_experience_to_years("Fresher"))     # expect 0.0
-    # df = load_and_clean("data/jobs.csv")
-    # print(df.shape)
-    # print(df.head())
-    pass
+# ── main load + clean function ─────────────────────────────────────────────────
+
+def load_and_clean(path):
+    df = pd.read_csv(path)
+    print(f'Loaded: {df.shape}')
+
+    # parse target first — drop rows we can't use immediately
+    df['salary_lpa'] = df['salary'].apply(parse_salary_to_lpa)
+    df = df.dropna(subset=['salary_lpa']).copy()
+    print(f'After dropping undisclosed salary: {df.shape}')
+
+    # parse experience
+    df['experience_years'] = df['experience'].apply(parse_experience_to_years)
+
+    # consolidate high-cardinality categoricals
+    df['job_title']   = df['title'].apply(map_job_title)
+    df['location']    = df['location'].apply(map_location)
+    df['department']  = df['Dept']
+
+    # join 8 skill columns into one comma-separated string for TF-IDF
+    skill_cols = [f'skill_{i}' for i in range(1, 9)]
+    df['required_skills'] = df[skill_cols].fillna('').apply(
+        lambda row: ','.join([s.strip() for s in row if s.strip() != '']),
+        axis=1
+    )
+
+    # keep only model features + target
+    df = df[['job_title', 'location', 'department',
+             'experience_years', 'required_skills', 'salary_lpa']].copy()
+
+    # drop salary outliers — bad parses tend to land outside this range
+    before = len(df)
+    df = df[(df['salary_lpa'] >= 1.5) & (df['salary_lpa'] <= 100.0)]
+    print(f'Outlier rows dropped: {before - len(df)}')
+
+    df = df.reset_index(drop=True)
+    print(f'Final shape: {df.shape}')
+    return df
